@@ -21,52 +21,30 @@ META_VERIFY_TOKEN = os.getenv("META_VERIFY_TOKEN", "my_land_bot_verify_2026")
 # 核心功能 1：地址轉經緯度 (Google Geocoding)
 # ==========================================
 async def get_coords_from_address(address: str):
+    url = "https://nominatim.openstreetmap.org/search"
+    params = {
+        "q": address,
+        "format": "json",
+        "limit": 1,
+        "countrycodes": "tw",
+        "accept-language": "zh-TW"
+    }
+    headers = {
+        "User-Agent": "LandParcelBot/1.0 (levin-land-bot@example.com)"
+    }
     async with httpx.AsyncClient(timeout=10.0) as client:
-        # 1. 第一關：先用免費的 OpenStreetMap (Nominatim)
-        try:
-            osm_url = "https://nominatim.openstreetmap.org/search"
-            osm_params = {
-                "q": address,
-                "format": "json",
-                "limit": 1,
-                "countrycodes": "tw",
-                "accept-language": "zh-TW"
-            }
-            osm_headers = {"User-Agent": "LandParcelBot/1.0 (contact@example.com)"}
-            osm_resp = await client.get(osm_url, params=osm_params, headers=osm_headers)
-            osm_data = osm_resp.json()
-            if osm_data:
-                top = osm_data[0]
-                return {
-                    "lat": float(top["lat"]),
-                    "lng": float(top["lon"]),
-                    "formatted_address": top.get("display_name", address)
-                }
-        except Exception:
-            pass  # 若 OpenStreetMap 失敗，安靜往下走給 Google 接手
+        resp = await client.get(url, params=params, headers=headers)
+        data = resp.json()
 
-        # 2. 第二關：若查不到且有設定 Google 金鑰，自動改用 Google Geocoding
-        if GOOGLE_MAPS_API_KEY:
-            google_url = "https://maps.googleapis.com/maps/api/geocode/json"
-            google_params = {
-                "address": address,
-                "key": GOOGLE_MAPS_API_KEY,
-                "language": "zh-TW",
-                "region": "tw"
-            }
-            g_resp = await client.get(google_url, params=google_params)
-            g_data = g_resp.json()
-            if g_data.get("status") == "OK" and g_data.get("results"):
-                result = g_data["results"][0]
-                loc = result["geometry"]["location"]
-                return {
-                    "lat": loc["lat"],
-                    "lng": loc["lng"],
-                    "formatted_address": result["formatted_address"]
-                }
+    if not data:
+        return None
 
-    return None
-
+    top = data[0]
+    return {
+        "lat": float(top["lat"]),
+        "lng": float(top["lon"]),
+        "formatted_address": top.get("display_name", address)
+    }
 
 # ==========================================
 # 核心功能 2：經緯度反查台灣地段與地號
