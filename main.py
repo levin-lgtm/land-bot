@@ -30,13 +30,28 @@ async def get_coords_from_address(address: str):
         "accept-language": "zh-TW"
     }
     headers = {
-        "User-Agent": "LandParcelBot/1.0 (levin-land-bot@example.com)"
+        "User-Agent": "LandParcelBot/1.0 (levin-land-bot@example.com)",
+        "Accept": "application/json"
     }
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url, params=params, headers=headers)
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url, params=params, headers=headers)
 
-    if not data:
+        if resp.status_code != 200 or not resp.text or not resp.text.strip():
+            return None
+
+        data = resp.json()
+        if not data:
+            return None
+
+        top = data[0]
+        return {
+            "lat": float(top["lat"]),
+            "lng": float(top["lon"]),
+            "formatted_address": top.get("display_name", address)
+        }
+    except Exception as e:
+        print(f"Nominatim error: {e}")
         return None
 
     top = data[0]
