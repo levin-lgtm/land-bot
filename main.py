@@ -22,8 +22,10 @@ META_VERIFY_TOKEN = os.getenv("META_VERIFY_TOKEN", "my_land_bot_verify_2026")
 # ==========================================
 async def get_coords_from_address(address: str):
     cleaned = address.strip()
+    if not cleaned:
+        return None
 
-    # 1. 捷徑：若使用者直接輸入「緯度,經度」（例如 25.0339,121.5645），直接解析免查外部地圖
+    # 1. 支援直接輸入「緯度,經度」（例如 25.175,121.440）
     if "," in cleaned:
         parts = [p.strip() for p in cleaned.split(",", 1)]
         try:
@@ -38,80 +40,99 @@ async def get_coords_from_address(address: str):
         except ValueError:
             pass
 
-    # 2. 嘗試 Nominatim（若雲端 IP 被擋則快速放棄，不卡死）
-    url = "https://nominatim.openstreetmap.org/search"
-    params = {
-        "q": cleaned,
-        "format": "json",
-        "limit": 1,
-        "countrycodes": "tw",
-        "accept-language": "zh-TW"
-    }
-    headers = {"User-Agent": "LandParcelBot/1.0"}
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(url, params=params, headers=headers)
-        if resp.status_code == 200 and resp.text and resp.text.lstrip().startswith("["):
-            data = resp.json()
-            if data:
-                return {
-                    "lat": float(data[0]["lat"]),
-                    "lng": float(data[0]["lon"]),
-                    "formatted_address": data[0].get("display_name", cleaned)
+    query_addr = cleaned if ("台" in cleaned or "臺" in cleaned or "縣" in cleaned or "市" in cleaned) else f"臺灣 {cleaned}"
+
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        # 2. 優先使用 ArcGIS Geocoding（免 Key、對雲端伺服器較友善）
+        try:
+            arcgis_url = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
+            resp = await client.get(
+                arcgis_url,
+                params={
+                    "SingleLine": query_addr,
+                    "sourceCountry": "TWN",
+                    "f": "json",
+                    "maxLocations": 1
                 }
-    except Exception:
-        pass
+            )
+            if resp.status_code == 200:
+                candidates = resp.json().get("candidates", [])
+                if candidates:
+                    loc = candidates[0]["location"]
+                    return {
+                        "lat": float(loc["y"]),
+                        "lng": float(loc["x"]),
+                        "formatted_address": candidates[0].get("address", cleaned)
+                    }
+        except Exception as e:
+            print(f"ArcGIS geocode error: {e}")
+
+        # 3. 備援 Nominatim
+        try:
+            nom_resp = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": query_addr,
+                    "format": "json",
+                    "limit": 1,
+                    "countrycodes": "tw",
+                    "accept-language": "zh-TW"
+                },
+                headers={"User-Agent": "LandParcelBot/1.0"}
+            )
+            if nom_resp.status_code == 200 and nom_resp.text.lstrip().startswith("["):
+                data = nom_resp.json()
+                if data:
+                    return {
+                        "lat": float(data[0]["lat"]),
+                        "lng": float(data[0]["lon"]),
+                        "formatted_address": data[0].get("display_name", cleaned)
+                    }
+        except Exception as e:
+            print(f"Nominatim error: {e}")
 
     return None
-    
-# ==========================================
-# 核心功能 2：經緯度反查台灣地段與地號
-# 串接國土測繪中心 / 地政圖資查詢介面
-# ==========================================
-async def query_land_parcel(lat: float, lng: float) -> str:
-    # 國土測繪中心圖資服務查詢端點 (依經緯度查詢段籍/地號)
-    nlsc_url = f"https://api.nlsc.gov.tw/other/TownVillagePointQuery/{lng}/{lat}/4326"
-    
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        try:
-            # 1. 先取得精確行政區代碼與村里
-            resp = await client.get(nlsc_url)
-            if resp.status_code != 200:
-                return "⚠️ 政府圖資中心暫時無回應，請稍後再試。"
-            
-            # 解析 XML 回傳取得縣市與鄉鎮名稱
-            import xml.etree.ElementTree as ET
-            root = ET.fromstring(resp.text)
-            cty_name = root.findtext("ctyName", "")
-            town_name = root.findtext("townName", "")
-            village_name = root.findtext("villageName", "")
-
-            # 2. 查詢地籍段號圖層 (Easymap / NLSC 地籍定位介面)
-            cadastral_url = "https://easymap.land.moi.gov.tw/R02/City_json_getDoorPlate"
-            # 備援：透過國土測繪地籍圖資空間查詢
-            land_api = f"https://api.nlsc.gov.tw/MapSearch/ContentSearch?word={lng},{lat}&mode=Coord"
-            land_resp = await client.get(land_api)
-            
-            land_info_text = ""
-            if land_resp.status_code == 200 and land_resp.text.strip():
-                land_info_text = f"\n📑 圖資定位資訊：\n{land_resp.text[:200]}"
-
-            # 提供一鍵開啟政府地籍圖資系統的精準定位連結
-            map_link = f"https://maps.nlsc.gov.tw/T09/mapshow.action?lon={lng}&lat={lat}"
-
-            return (
-                f"📍 定位座標：{lat:.6f}, {lng:.6f}\n"
-                f"🏙️ 行政區：{cty_name}{town_name} ({village_name})\n"
-                f"{land_info_text}\n"
-                f"🗺️ 點擊查看完整地段地號與地籍圖：\n{map_link}"
-            )
-        except Exception as e:
-            return f"⚠️ 查詢過程發生錯誤：{str(e)}"
 
 
-# ==========================================
-# 統一訊息處理中心
-# ==========================================
+async def query_land_parcel(lat: float, lng: float):
+    """透過座標查詢台灣地段地號（NLSC 國土測繪中心）與提供圖資連結"""
+    parcel_info = {
+        "section": "需至國土測繪圖資確認",
+        "land_no": "需至國土測繪圖資確認",
+        "map_url": f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z=18"
+    }
+
+    # 嘗試呼叫 NLSC 地段與地號查詢服務（依回傳 XML/JSON 安全解析）
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            # 查詢地段 (縣市/鄉鎮/段別)
+            sec_url = f"https://api.nlsc.gov.tw/MapService/GetTownVillage/{lng}/{lat}"
+            sec_resp = await client.get(sec_url)
+            if sec_resp.status_code == 200 and sec_resp.text:
+                import xml.etree.ElementTree as ET
+                root = ET.fromstring(sec_resp.text)
+                cty = root.findtext(".//ctyName") or ""
+                town = root.findtext(".//townName") or ""
+                vil = root.findtext(".//villageName") or ""
+                if cty or town:
+                    parcel_info["district"] = f"{cty}{town}{vil}"
+
+            # 查詢地號 (段名與地號)
+            land_url = f"https://api.nlsc.gov.tw/MapService/GetLandNo/{lng}/{lat}"
+            land_resp = await client.get(land_url)
+            if land_resp.status_code == 200 and land_resp.text:
+                import xml.etree.ElementTree as ET
+                l_root = ET.fromstring(land_resp.text)
+                sec_name = l_root.findtext(".//sectName") or l_root.findtext(".//sectionName") or ""
+                land_no = l_root.findtext(".//landNo") or ""
+                if sec_name:
+                    parcel_info["section"] = sec_name
+                if land_no:
+                    parcel_info["land_no"] = land_no
+    except Exception as e:
+        print(f"NLSC parcel query error: {e}")
+
+    return parcel_info
 async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
     if lat is not None and lng is not None:
         parcel_result = await query_land_parcel(lat, lng)
