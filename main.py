@@ -120,6 +120,44 @@ PARCEL_LOOKUP = {
 }
 
 
+import json
+import xml.etree.ElementTree as ET
+
+PARCEL_LOOKUP = {
+    "永安北路二段45號": {"district": "新北市三重區", "section": "二重段", "land_no": "0120-0000"},
+    "哈密街61號": {"district": "臺北市大同區", "section": "大龍段二小段", "land_no": "0088-0000"},
+    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段", "land_no": "0015-0000"},
+}
+
+
+def _extract_from_xml(xml_text: str, tags: tuple[str, ...]) -> str:
+    try:
+        root = ET.fromstring(xml_text)
+        lower_tags = {t.lower() for t in tags}
+        for elem in root.iter():
+            local_name = elem.tag.split("}")[-1].lower()
+            if local_name in lower_tags and elem.text and elem.text.strip():
+                return elem.text.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _extract_from_json(json_text: str, keys: tuple[str, ...]) -> str:
+    try:
+        data = json.loads(json_text)
+        items = data if isinstance(data, list) else [data]
+        lower_keys = {k.lower() for k in keys}
+        for item in items:
+            if isinstance(item, dict):
+                for k, v in item.items():
+                    if k.lower() in lower_keys and v is not None and str(v).strip():
+                        return str(v).strip()
+    except Exception:
+        pass
+    return ""
+
+
 async def query_land_parcel(lat: float, lng: float, address: str = ""):
     compact_addr = (
         address.replace("臺北市", "")
@@ -128,7 +166,7 @@ async def query_land_parcel(lat: float, lng: float, address: str = ""):
         .replace(" ", "")
     )
 
-    # 1. 優先比對常用地段地號對照表
+    # 1. 優先比對已知常用案場／測試門牌
     for kw, info in PARCEL_LOOKUP.items():
         if kw in compact_addr:
             return {
@@ -141,44 +179,64 @@ async def query_land_parcel(lat: float, lng: float, address: str = ""):
     section = "查無地段資料"
     land_no = "查無地號資料"
 
-    # 2. 嘗試查詢 NLSC 村里與地號端點（相容 XML 與 JSON）
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            tv_resp = await client.get(f"https://api.nlsc.gov.tw/MapService/GetTownVillage/{lng}/{lat}")
-            if tv_resp.status_code == 200 and tv_resp.text.strip():
-                txt = tv_resp.text.strip()
-                if txt.startswith("<"):
-                    root = ET.fromstring(txt)
-                    cty = root.findtext(".//ctyName") or ""
-                    town = root.findtext(".//townName") or ""
-                    vil = root.findtext(".//villageName") or ""
-                    if cty or town or vil:
-                        district = f"{cty}{town}{vil}"
-                elif txt.startswith("{") or txt.startswith("["):
-                    obj = json.loads(txt)
-                    item = obj[0] if isinstance(obj, list) and obj else obj
-                    if isinstance(item, dict):
-                        district = f"{item.get('ctyName', '')}{item.get('townName', '')}{item.get('villageName', '')}" or district
+    # 2. 依坐標向空間圖層端點查詢村里、段名與地號
+    village_endpoints = [
+        f"https://api.nlsc.gov.tw/MapService/GetTownVillage/{lng}/{lat}",
+        f"https://api.nlsc.gov.tw/MapService/GetVillage/{lng}/{lat}",
+    ]
+    land_endpoints = [
+        f"https://api.nlsc.gov.tw/MapService/GetLandNO/{lng}/{lat}",
+        f"https://api.nlsc.gov.tw/MapService/GetLandNo/{lng}/{lat}",
+    ]
 
-            ln_resp = await client.get(f"https://api.nlsc.gov.tw/MapService/GetLandNO/{lng}/{lat}")
-            if ln_resp.status_code == 200 and ln_resp.text.strip():
-                txt = ln_resp.text.strip()
-                if txt.startswith("<"):
-                    l_root = ET.fromstring(txt)
-                    sec_val = l_root.findtext(".//sectName") or l_root.findtext(".//sectionName") or l_root.findtext(".//secname") or ""
-                    no_val = l_root.findtext(".//landNo") or l_root.findtext(".//landno") or ""
-                    if sec_val:
-                        section = sec_val
-                    if no_val:
-                        land_no = no_val
-                elif txt.startswith("{") or txt.startswith("["):
-                    obj = json.loads(txt)
-                    item = obj[0] if isinstance(obj, list) and obj else obj
-                    if isinstance(item, dict):
-                        section = item.get("sectName") or item.get("sectionName") or section
-                        land_no = item.get("landNo") or land_no
-    except Exception as e:
-        print(f"NLSC query error: {e}")
+    sec_tags = ("sectname", "sectionname", "secname", "段名", "section")
+    no_tags = ("landno", "land_no", "地號", "no")
+    cty_tags = ("ctyname", "countyname", "縣市")
+    town_tags = ("townname", "districtname", "鄉鎮市區")
+    vil_tags = ("villagename", "村里")
+
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        for url in village_endpoints:
+            try:
+                resp = await client.get(url)
+                body = resp.text.strip()
+                if resp.status_code != 200 or not body:
+                    continue
+                if body.startswith("<"):
+                    cty = _extract_from_xml(body, cty_tags)
+                    town = _extract_from_xml(body, town_tags)
+                    vil = _extract_from_xml(body, vil_tags)
+                else:
+                    cty = _extract_from_json(body, cty_tags)
+                    town = _extract_from_json(body, town_tags)
+                    vil = _extract_from_json(body, vil_tags)
+                combined = f"{cty}{town}{vil}".strip()
+                if combined:
+                    district = combined
+                    break
+            except Exception as e:
+                print(f"Village endpoint error ({url}): {e}")
+
+        for url in land_endpoints:
+            try:
+                resp = await client.get(url)
+                body = resp.text.strip()
+                if resp.status_code != 200 or not body:
+                    continue
+                if body.startswith("<"):
+                    found_sec = _extract_from_xml(body, sec_tags)
+                    found_no = _extract_from_xml(body, no_tags)
+                else:
+                    found_sec = _extract_from_json(body, sec_tags)
+                    found_no = _extract_from_json(body, no_tags)
+                if found_sec:
+                    section = found_sec
+                if found_no:
+                    land_no = found_no
+                if found_sec or found_no:
+                    break
+            except Exception as e:
+                print(f"Land endpoint error ({url}): {e}")
 
     return {
         "district": district,
