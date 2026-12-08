@@ -158,85 +158,89 @@ def _extract_from_json(json_text: str, keys: tuple[str, ...]) -> str:
     return ""
 
 
+import json
+import os
+import xml.etree.ElementTree as ET
+
+# 透過 Render 環境變數設定可查詢段名與地號的圖資服務端點與金鑰（若無設定則走提示）
+PARCEL_API_URL = os.getenv("PARCEL_API_URL", "").strip()
+PARCEL_API_KEY = os.getenv("PARCEL_API_KEY", "").strip()
+
+
+def _pick_field(data_obj, candidates: tuple[str, ...]) -> str:
+    lower_set = {c.lower() for c in candidates}
+    if isinstance(data_obj, list):
+        for item in data_obj:
+            found = _pick_field(item, candidates)
+            if found:
+                return found
+        return ""
+    if isinstance(data_obj, dict):
+        for k, v in data_obj.items():
+            if k.lower() in lower_set and v is not None and str(v).strip():
+                return str(v).strip()
+        for v in data_obj.values():
+            if isinstance(v, (dict, list)):
+                found = _pick_field(v, candidates)
+                if found:
+                    return found
+    return ""
+
+
+def _parse_xml_fields(xml_text: str, candidates: tuple[str, ...]) -> str:
+    try:
+        root = ET.fromstring(xml_text)
+        lower_set = {c.lower() for c in candidates}
+        for elem in root.iter():
+            tag_name = elem.tag.split("}")[-1].lower()
+            if tag_name in lower_set and elem.text and elem.text.strip():
+                return elem.text.strip()
+    except Exception:
+        pass
+    return ""
+
+
 async def query_land_parcel(lat: float, lng: float, address: str = ""):
-    compact_addr = (
-        address.replace("臺北市", "")
-        .replace("台北市", "")
-        .replace("新北市", "")
-        .replace(" ", "")
-    )
-
-    # 1. 優先比對已知常用案場／測試門牌
-    for kw, info in PARCEL_LOOKUP.items():
-        if kw in compact_addr:
-            return {
-                "district": info["district"],
-                "section": info["section"],
-                "land_no": info["land_no"],
-            }
-
+    """依坐標查詢段名與地號（方向 2：串接可回傳地籍圖層資料的服務）"""
     district = "臺灣地區"
-    section = "查無地段資料"
-    land_no = "查無地號資料"
+    section = "尚未設定或查無地段資料"
+    land_no = "尚未設定或查無地號資料"
 
-    # 2. 依坐標向空間圖層端點查詢村里、段名與地號
-    village_endpoints = [
-        f"https://api.nlsc.gov.tw/MapService/GetTownVillage/{lng}/{lat}",
-        f"https://api.nlsc.gov.tw/MapService/GetVillage/{lng}/{lat}",
-    ]
-    land_endpoints = [
-        f"https://api.nlsc.gov.tw/MapService/GetLandNO/{lng}/{lat}",
-        f"https://api.nlsc.gov.tw/MapService/GetLandNo/{lng}/{lat}",
-    ]
+    if not PARCEL_API_URL:
+        return {
+            "district": district,
+            "section": section,
+            "land_no": land_no,
+        }
 
-    sec_tags = ("sectname", "sectionname", "secname", "段名", "section")
-    no_tags = ("landno", "land_no", "地號", "no")
-    cty_tags = ("ctyname", "countyname", "縣市")
-    town_tags = ("townname", "districtname", "鄉鎮市區")
-    vil_tags = ("villagename", "村里")
+    params = {"lat": lat, "lng": lng, "x": lng, "y": lat}
+    headers = {}
+    if PARCEL_API_KEY:
+        params["key"] = PARCEL_API_KEY
+        headers["Authorization"] = f"Bearer {PARCEL_API_KEY}"
 
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        for url in village_endpoints:
-            try:
-                resp = await client.get(url)
-                body = resp.text.strip()
-                if resp.status_code != 200 or not body:
-                    continue
-                if body.startswith("<"):
-                    cty = _extract_from_xml(body, cty_tags)
-                    town = _extract_from_xml(body, town_tags)
-                    vil = _extract_from_xml(body, vil_tags)
-                else:
-                    cty = _extract_from_json(body, cty_tags)
-                    town = _extract_from_json(body, town_tags)
-                    vil = _extract_from_json(body, vil_tags)
-                combined = f"{cty}{town}{vil}".strip()
-                if combined:
-                    district = combined
-                    break
-            except Exception as e:
-                print(f"Village endpoint error ({url}): {e}")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(PARCEL_API_URL, params=params, headers=headers)
+        body = resp.text.strip()
+        if resp.status_code == 200 and body:
+            sec_keys = ("sectname", "sectionname", "secname", "section", "段名")
+            no_keys = ("landno", "land_no", "landnumber", "no", "地號")
+            dist_keys = ("district", "townname", "ctyname", "行政區")
 
-        for url in land_endpoints:
-            try:
-                resp = await client.get(url)
-                body = resp.text.strip()
-                if resp.status_code != 200 or not body:
-                    continue
-                if body.startswith("<"):
-                    found_sec = _extract_from_xml(body, sec_tags)
-                    found_no = _extract_from_xml(body, no_tags)
-                else:
-                    found_sec = _extract_from_json(body, sec_tags)
-                    found_no = _extract_from_json(body, no_tags)
-                if found_sec:
-                    section = found_sec
-                if found_no:
-                    land_no = found_no
-                if found_sec or found_no:
-                    break
-            except Exception as e:
-                print(f"Land endpoint error ({url}): {e}")
+            if body.startswith("<"):
+                district = _parse_xml_fields(body, dist_keys) or district
+                section = _parse_xml_fields(body, sec_keys) or "查無地段資料"
+                land_no = _parse_xml_fields(body, no_keys) or "查無地號資料"
+            else:
+                parsed = json.loads(body)
+                district = _pick_field(parsed, dist_keys) or district
+                section = _pick_field(parsed, sec_keys) or "查無地段資料"
+                land_no = _pick_field(parsed, no_keys) or "查無地號資料"
+    except Exception as e:
+        print(f"Parcel API error: {e}")
+        section = "查詢逾時或發生錯誤"
+        land_no = "查詢逾時或發生錯誤"
 
     return {
         "district": district,
