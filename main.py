@@ -194,7 +194,7 @@ import re
 def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
     """產生國土測繪圖資服務雲對應坐標的檢視連結"""
     return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
-
+    
 def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
     """產生國土測繪圖資服務雲對應坐標的檢視連結"""
     return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
@@ -261,6 +261,60 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
         return f"❌ 找不到「{cleaned}」的坐標位置，請確認地址是否正確或包含縣市名稱。"
 
     return format_coordinate_assist_reply(geo["formatted_address"], geo["lat"], geo["lng"])
+
+async def reply_line_message(reply_token: str, text: str):
+    if not LINE_CHANNEL_ACCESS_TOKEN or not reply_token:
+        return
+    url = "https://api.line.me/v2/bot/message/reply"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}",
+    }
+    payload = {
+        "replyToken": reply_token,
+        "messages": [{"type": "text", "text": text[:4900]}],
+    }
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code >= 400:
+            print(f"LINE reply error ({resp.status_code}): {resp.text}")
+
+
+def verify_line_signature(body_bytes: bytes, signature: str) -> bool:
+    if not LINE_CHANNEL_SECRET or not signature:
+        return False
+    mac = hmac.new(LINE_CHANNEL_SECRET.encode("utf-8"), body_bytes, hashlib.sha256).digest()
+    expected = base64.b64encode(mac).decode("utf-8")
+    return hmac.compare_digest(expected, signature)
+
+
+@app.post("/webhook/line")
+async def line_webhook(request: Request, x_line_signature: str = Header(None, alias="X-Line-Signature")):
+    body_bytes = await request.body()
+    if LINE_CHANNEL_SECRET and not verify_line_signature(body_bytes, x_line_signature or ""):
+        raise HTTPException(status_code=400, detail="Invalid signature")
+
+    data = await request.json()
+    for event in data.get("events", []):
+        if event.get("type") != "message":
+            continue
+
+        reply_token = event.get("replyToken")
+        message = event.get("message", {})
+        msg_type = message.get("type")
+
+        if msg_type == "text":
+            reply_text = await process_user_query(text=message.get("text", ""))
+            await reply_line_message(reply_token, reply_text)
+        elif msg_type == "location":
+            reply_text = await process_user_query(
+                lat=message.get("latitude"),
+                lng=message.get("longitude"),
+            )
+            await reply_line_message(reply_token, reply_text)
+
+    return {"status": "ok"}
+    
 async def line_webhook(request: Request, x_line_signature: str = Header(None)):
     body = await request.body()
     
