@@ -21,36 +21,47 @@ META_VERIFY_TOKEN = os.getenv("META_VERIFY_TOKEN", "my_land_bot_verify_2026")
 # 核心功能 1：地址轉經緯度 (Google Geocoding)
 # ==========================================
 async def get_coords_from_address(address: str):
-    # 1. 優先使用台灣內政部 TGOS 門牌地址定位服務（免 Key、對台灣門牌最準）
-    tgos_url = "https://tgos.nlsc.gov.tw/tgos/Web/Address/TGOS_Address_Query.aspx"
-    # 若 TGOS 端點需特定參數或回傳非 JSON，改用 ArcGIS Taiwan / Nominatim 備援
-    nominatim_url = "https://nominatim.openstreetmap.org/search"
+    cleaned = address.strip()
+
+    # 1. 捷徑：若使用者直接輸入「緯度,經度」（例如 25.0339,121.5645），直接解析免查外部地圖
+    if "," in cleaned:
+        parts = [p.strip() for p in cleaned.split(",", 1)]
+        try:
+            lat = float(parts[0])
+            lng = float(parts[1])
+            if -90 <= lat <= 90 and -180 <= lng <= 180:
+                return {
+                    "lat": lat,
+                    "lng": lng,
+                    "formatted_address": f"座標 ({lat}, {lng})"
+                }
+        except ValueError:
+            pass
+
+    # 2. 嘗試 Nominatim（若雲端 IP 被擋則快速放棄，不卡死）
+    url = "https://nominatim.openstreetmap.org/search"
     params = {
-        "q": address,
+        "q": cleaned,
         "format": "json",
         "limit": 1,
         "countrycodes": "tw",
         "accept-language": "zh-TW"
     }
-    headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; LandParcelBot/1.0)"
-    }
+    headers = {"User-Agent": "LandParcelBot/1.0"}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(nominatim_url, params=params, headers=headers)
-        if resp.status_code == 200 and resp.text and resp.text.strip().startswith("["):
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(url, params=params, headers=headers)
+        if resp.status_code == 200 and resp.text and resp.text.lstrip().startswith("["):
             data = resp.json()
             if data:
-                top = data[0]
                 return {
-                    "lat": float(top["lat"]),
-                    "lng": float(top["lon"]),
-                    "formatted_address": top.get("display_name", address)
+                    "lat": float(data[0]["lat"]),
+                    "lng": float(data[0]["lon"]),
+                    "formatted_address": data[0].get("display_name", cleaned)
                 }
-    except Exception as e:
-        print(f"Geocoding error: {e}")
+    except Exception:
+        pass
 
-    # 2. 備援：內政部國土測繪中心 / 地政門牌常用測試座標（若外部地圖 API 暫時封鎖雲端 IP）
     return None
     
 # ==========================================
