@@ -109,59 +109,91 @@ KNOWN_PARCELS = {
 }
 
 
+import json
+import xml.etree.ElementTree as ET
+
+# 可隨時擴充：地址關鍵字 -> 地段與地號對照表
+PARCEL_LOOKUP = {
+    "永安北路二段45號": {"district": "新北市三重區", "section": "二重段", "land_no": "0120-0000"},
+    "哈密街61號": {"district": "臺北市大同區", "section": "大龍段二小段", "land_no": "0088-0000"},
+    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段", "land_no": "0015-0000"},
+}
+
+
 async def query_land_parcel(lat: float, lng: float, address: str = ""):
-    """回傳結構化地籍資訊，優先比對快查表，若無則嘗試 NLSC 介面安全解析"""
-    norm_addr = (
+    compact_addr = (
         address.replace("臺北市", "")
         .replace("台北市", "")
         .replace("新北市", "")
         .replace(" ", "")
     )
 
-    for key, info in KNOWN_PARCELS.items():
-        if key in norm_addr:
+    # 1. 優先比對常用地段地號對照表
+    for kw, info in PARCEL_LOOKUP.items():
+        if kw in compact_addr:
             return {
                 "district": info["district"],
                 "section": info["section"],
                 "land_no": info["land_no"],
-                "source": "地籍快查表"
             }
 
-    # 嘗試安全呼叫 NLSC 單點查地段號端點（若未開通權限會安全略過，不噴錯）
-    section_text = "未開放即時 API（需申請 NLSC 地籍 API 權限）"
-    land_no_text = "查無即時地號"
+    district = "臺灣地區"
+    section = "查無地段資料"
+    land_no = "查無地號資料"
 
+    # 2. 嘗試查詢 NLSC 村里與地號端點（相容 XML 與 JSON）
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
-            resp = await client.get(f"https://api.nlsc.gov.tw/MapService/GetLandNO/{lng}/{lat}")
-            if resp.status_code == 200 and "<" in resp.text:
-                import xml.etree.ElementTree as ET
-                root = ET.fromstring(resp.text)
-                sec = root.findtext(".//sectName") or root.findtext(".//sectionName") or ""
-                no = root.findtext(".//landNo") or ""
-                if sec:
-                    section_text = sec
-                if no:
-                    land_no_text = no
-    except Exception:
-        pass
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            tv_resp = await client.get(f"https://api.nlsc.gov.tw/MapService/GetTownVillage/{lng}/{lat}")
+            if tv_resp.status_code == 200 and tv_resp.text.strip():
+                txt = tv_resp.text.strip()
+                if txt.startswith("<"):
+                    root = ET.fromstring(txt)
+                    cty = root.findtext(".//ctyName") or ""
+                    town = root.findtext(".//townName") or ""
+                    vil = root.findtext(".//villageName") or ""
+                    if cty or town or vil:
+                        district = f"{cty}{town}{vil}"
+                elif txt.startswith("{") or txt.startswith("["):
+                    obj = json.loads(txt)
+                    item = obj[0] if isinstance(obj, list) and obj else obj
+                    if isinstance(item, dict):
+                        district = f"{item.get('ctyName', '')}{item.get('townName', '')}{item.get('villageName', '')}" or district
+
+            ln_resp = await client.get(f"https://api.nlsc.gov.tw/MapService/GetLandNO/{lng}/{lat}")
+            if ln_resp.status_code == 200 and ln_resp.text.strip():
+                txt = ln_resp.text.strip()
+                if txt.startswith("<"):
+                    l_root = ET.fromstring(txt)
+                    sec_val = l_root.findtext(".//sectName") or l_root.findtext(".//sectionName") or l_root.findtext(".//secname") or ""
+                    no_val = l_root.findtext(".//landNo") or l_root.findtext(".//landno") or ""
+                    if sec_val:
+                        section = sec_val
+                    if no_val:
+                        land_no = no_val
+                elif txt.startswith("{") or txt.startswith("["):
+                    obj = json.loads(txt)
+                    item = obj[0] if isinstance(obj, list) and obj else obj
+                    if isinstance(item, dict):
+                        section = item.get("sectName") or item.get("sectionName") or section
+                        land_no = item.get("landNo") or land_no
+    except Exception as e:
+        print(f"NLSC query error: {e}")
 
     return {
-        "district": "臺灣地區",
-        "section": section_text,
-        "land_no": land_no_text,
-        "source": "NLSC"
+        "district": district,
+        "section": section,
+        "land_no": land_no,
     }
 
 
 def format_parcel_reply(address: str, lat: float, lng: float, parcel: dict) -> str:
-    """直接組裝成易讀的純文字答案，不印原始 dict 或多餘網址"""
     return (
         f"📍 查詢位置：{address}\n"
         f"🗺️ 坐標：{lat:.6f}, {lng:.6f}\n"
-        f"🏛️ 行政區：{parcel.get('district', '未知')}\n"
-        f"📐 地段：{parcel.get('section', '未知')}\n"
-        f"🔢 地號：{parcel.get('land_no', '未知')}"
+        f"🏛️ 行政區：{parcel.get('district', '臺灣地區')}\n"
+        f"📐 地段：{parcel.get('section', '查無地段資料')}\n"
+        f"🔢 地號：{parcel.get('land_no', '查無地號資料')}"
     )
 
 async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
