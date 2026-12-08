@@ -164,6 +164,21 @@ def format_parcel_reply(address: str, lat: float, lng: float, parcel: dict) -> s
         f"🔢 地號：{parcel.get('land_no', '未知')}"
     )
 
+async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
+    """統一處理文字地址、經緯度字串或 GPS 座標查詢，直接回傳地段與地號文字"""
+    if lat is not None and lng is not None:
+        parcel = await query_land_parcel(lat, lng, address=f"座標 ({lat}, {lng})")
+        return format_parcel_reply(f"座標 ({lat}, {lng})", lat, lng, parcel)
+
+    if not text or not text.strip():
+        return "請輸入台灣完整地址（例如：新北市淡水區中正路1號）或傳送位置資訊。"
+
+    geo = await get_coords_from_address(text.strip())
+    if not geo:
+        return f"❌ 找不到「{text.strip()}」的座標位置，請確認地址是否正確並包含縣市名稱。"
+
+    parcel = await query_land_parcel(geo["lat"], geo["lng"], address=geo["formatted_address"])
+    return format_parcel_reply(geo["formatted_address"], geo["lat"], geo["lng"], parcel)
 
 # ==========================================
 # 平台 1：LINE Messaging API Webhook
