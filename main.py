@@ -3,6 +3,7 @@ import hmac
 import hashlib
 import base64
 import httpx
+import re
 from fastapi import FastAPI, Request, HTTPException, Header
 
 app = FastAPI()
@@ -194,6 +195,9 @@ def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
     """產生國土測繪圖資服務雲對應坐標的檢視連結"""
     return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
 
+def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
+    """產生國土測繪圖資服務雲對應坐標的檢視連結"""
+    return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
 
 def is_section_land_query(text: str) -> tuple[bool, str, str]:
     """判斷是否為『地段 + 地號』格式輸入，例如：淡水段 0001-0000 或 興雅段三小段 45"""
