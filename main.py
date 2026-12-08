@@ -108,18 +108,6 @@ KNOWN_PARCELS = {
     },
 }
 
-
-import json
-import xml.etree.ElementTree as ET
-
-# 可隨時擴充：地址關鍵字 -> 地段與地號對照表
-PARCEL_LOOKUP = {
-    "永安北路二段45號": {"district": "新北市三重區", "section": "二重段", "land_no": "0120-0000"},
-    "哈密街61號": {"district": "臺北市大同區", "section": "大龍段二小段", "land_no": "0088-0000"},
-    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段", "land_no": "0015-0000"},
-}
-
-
 import json
 import xml.etree.ElementTree as ET
 
@@ -199,85 +187,76 @@ def _parse_xml_fields(xml_text: str, candidates: tuple[str, ...]) -> str:
         pass
     return ""
 
-
-async def query_land_parcel(lat: float, lng: float, address: str = ""):
-    """依坐標查詢段名與地號（方向 2：串接可回傳地籍圖層資料的服務）"""
-    district = "臺灣地區"
-    section = "尚未設定或查無地段資料"
-    land_no = "尚未設定或查無地號資料"
-
-    if not PARCEL_API_URL:
-        return {
-            "district": district,
-            "section": section,
-            "land_no": land_no,
-        }
-
-    params = {"lat": lat, "lng": lng, "x": lng, "y": lat}
-    headers = {}
-    if PARCEL_API_KEY:
-        params["key"] = PARCEL_API_KEY
-        headers["Authorization"] = f"Bearer {PARCEL_API_KEY}"
-
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(PARCEL_API_URL, params=params, headers=headers)
-        body = resp.text.strip()
-        if resp.status_code == 200 and body:
-            sec_keys = ("sectname", "sectionname", "secname", "section", "段名")
-            no_keys = ("landno", "land_no", "landnumber", "no", "地號")
-            dist_keys = ("district", "townname", "ctyname", "行政區")
-
-            if body.startswith("<"):
-                district = _parse_xml_fields(body, dist_keys) or district
-                section = _parse_xml_fields(body, sec_keys) or "查無地段資料"
-                land_no = _parse_xml_fields(body, no_keys) or "查無地號資料"
-            else:
-                parsed = json.loads(body)
-                district = _pick_field(parsed, dist_keys) or district
-                section = _pick_field(parsed, sec_keys) or "查無地段資料"
-                land_no = _pick_field(parsed, no_keys) or "查無地號資料"
-    except Exception as e:
-        print(f"Parcel API error: {e}")
-        section = "查詢逾時或發生錯誤"
-        land_no = "查詢逾時或發生錯誤"
-
-    return {
-        "district": district,
-        "section": section,
-        "land_no": land_no,
-    }
+import re
 
 
-def format_parcel_reply(address: str, lat: float, lng: float, parcel: dict) -> str:
+def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
+    """產生國土測繪圖資服務雲對應坐標的檢視連結"""
+    return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
+
+
+def is_section_land_query(text: str) -> tuple[bool, str, str]:
+    """判斷是否為『地段 + 地號』格式輸入，例如：淡水段 0001-0000 或 興雅段三小段 45"""
+    cleaned = text.strip()
+    if "段" not in cleaned:
+        return False, "", ""
+
+    # 排除明顯像門牌的『號』，避免誤判
+    if "號" in cleaned and not re.search(r"\d+-\d+", cleaned):
+        return False, "", ""
+
+    match = re.search(r"(.+?段(?:\d+小段|[一二三四五六七八九十]+小段)?)\s*([0-9-]+)", cleaned)
+    if match:
+        sec_name = match.group(1).strip()
+        land_no = match.group(2).strip()
+        return True, sec_name, land_no
+
+    return False, "", ""
+
+
+def format_coordinate_assist_reply(address: str, lat: float, lng: float) -> str:
+    """回傳坐標與地籍圖資輔助連結"""
+    map_url = build_nlsc_map_url(lat, lng, zoom=18)
     return (
         f"📍 查詢位置：{address}\n"
         f"🗺️ 坐標：{lat:.6f}, {lng:.6f}\n"
-        f"🏛️ 行政區：{parcel.get('district', '臺灣地區')}\n"
-        f"📐 地段：{parcel.get('section', '查無地段資料')}\n"
-        f"🔢 地號：{parcel.get('land_no', '查無地號資料')}"
+        f"🧭 地段地號：目前無免費即時 API，請點下方圖資對照地籍圖層\n"
+        f"🔗 國土測繪圖資：{map_url}"
     )
 
+
+def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> str:
+    """針對輸入『地段＋地號』的輔助回覆"""
+    base_map_url = "https://maps.nlsc.gov.tw/"
+    return (
+        f"📐 辨識地段：{sec_name}\n"
+        f"🔢 辨識地號：{land_no}\n"
+        f"💡 輔助說明：目前未串接即時地籍資料庫，請至國土測繪圖資開啟「地籍圖」圖層並以地段地號定位核對\n"
+        f"🔗 國土測繪圖資：{base_map_url}"
+    )
+
+
 async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
-    """統一處理文字地址、經緯度字串或 GPS 座標查詢，直接回傳地段與地號文字"""
+    """統一處理文字地址、經緯度、地段地號或 LINE 位置資訊"""
     if lat is not None and lng is not None:
-        parcel = await query_land_parcel(lat, lng, address=f"座標 ({lat}, {lng})")
-        return format_parcel_reply(f"座標 ({lat}, {lng})", lat, lng, parcel)
+        return format_coordinate_assist_reply(f"位置資訊 ({lat:.6f}, {lng:.6f})", lat, lng)
 
     if not text or not text.strip():
-        return "請輸入台灣完整地址（例如：新北市淡水區中正路1號）或傳送位置資訊。"
+        return "請輸入台灣地址、經緯度（如 25.175,121.440）、地段地號，或直接傳送位置資訊。"
 
-    geo = await get_coords_from_address(text.strip())
+    cleaned = text.strip()
+
+    # 1. 檢查是否為「地段 + 地號」查詢
+    is_land, sec_name, land_no = is_section_land_query(cleaned)
+    if is_land:
+        return format_land_no_assist_reply(cleaned, sec_name, land_no)
+
+    # 2. 否則走地址／經緯度轉坐標
+    geo = await get_coords_from_address(cleaned)
     if not geo:
-        return f"❌ 找不到「{text.strip()}」的座標位置，請確認地址是否正確並包含縣市名稱。"
+        return f"❌ 找不到「{cleaned}」的坐標位置，請確認地址是否正確或包含縣市名稱。"
 
-    parcel = await query_land_parcel(geo["lat"], geo["lng"], address=geo["formatted_address"])
-    return format_parcel_reply(geo["formatted_address"], geo["lat"], geo["lng"], parcel)
-
-# ==========================================
-# 平台 1：LINE Messaging API Webhook
-# ==========================================
-@app.post("/webhook/line")
+    return format_coordinate_assist_reply(geo["formatted_address"], geo["lat"], geo["lng"])
 async def line_webhook(request: Request, x_line_signature: str = Header(None)):
     body = await request.body()
     
