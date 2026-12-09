@@ -61,7 +61,12 @@ async def get_coords_from_address(address: str) -> dict | None:
         return None
 
     url = "https://maps.googleapis.com/maps/api/geocode/json"
-    params = {"address": cleaned, "key": GOOGLE_MAPS_API_KEY, "language": "zh-TW", "region": "tw"}
+    params = {
+        "address": cleaned,
+        "key": GOOGLE_MAPS_API_KEY,
+        "language": "zh-TW",
+        "region": "tw",
+    }
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(url, params=params)
         data = resp.json()
@@ -96,7 +101,10 @@ async def get_quick_building_note(
         "1. 常見需確認之土地使用分區或管制重點；2. 能否建築關鍵看臨路／建築線與套繪；3. 建議下一步查核方向。"
         "末端請註明僅供初判參考。"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    )
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
@@ -205,7 +213,9 @@ async def reply_line_message(reply_token: str, message_text: str) -> None:
         "messages": [{"type": "text", "text": message_text[:4900]}],
     }
     async with httpx.AsyncClient(timeout=10.0) as client:
-        await client.post("https://api.line.me/v2/bot/message/reply", headers=headers, json=payload)
+        await client.post(
+            "https://api.line.me/v2/bot/message/reply", headers=headers, json=payload
+        )
 
 
 @app.get("/")
