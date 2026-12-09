@@ -291,7 +291,7 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
     # 1. 檢查是否為「地段 + 地號」查詢
     is_land, sec_name, land_no = is_section_land_query(cleaned)
     if is_land:
-        recorded = lookup_recorded_parcel(cleaned)
+    recorded = lookup_recorded_parcel(cleaned)
     building_note = await get_quick_building_note(
         geo["formatted_address"], geo["lat"], geo["lng"], recorded
     )
@@ -302,7 +302,7 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
         raw_input=cleaned,
         building_note=building_note,
     )
-
+    
     # 2. 否則走地址／經緯度轉坐標
     geo = await get_coords_from_address(cleaned)
     if not geo:
