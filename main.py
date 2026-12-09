@@ -28,7 +28,10 @@ def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
 
 
 def is_section_land_query(text: str) -> tuple[bool, str, str]:
-    m = re.search(r"([\u4e00-\u9fff]{1,10}段)\s*(\d{1,4}(?:-\d{1,4})?)號?", text)
+    # 若包含明確門牌/行政區字眼（如 路、街、巷、弄、號、里、區、市、縣），視為地址而非單純地段地號
+    if re.search(r"[縣市區里路街巷弄號]", text):
+        return False, "", ""
+    m = re.search(r"([\u4e00-\u9fff]{1,10}段)\s*(\d{1,4}(?:-\d{1,4})?)", text)
     if m:
         return True, m.group(1), m.group(2)
     return False, "", ""
