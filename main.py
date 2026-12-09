@@ -291,7 +291,14 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
     # 1. 檢查是否為「地段 + 地號」查詢
     is_land, sec_name, land_no = is_section_land_query(cleaned)
     if is_land:
-        recorded = lookup_recorded_parcel(cleaned)
+
+    # 2. 進行地址或經緯度解析
+    geo = await get_coords_from_address(cleaned)
+    if not geo:
+        return "找不到該地址的座標資訊，請確認地址是否完整。"
+
+    # 3. 必須在確認 geo 存在「之後」，才能讀取 geo["lat"] 等資料
+    recorded = lookup_recorded_parcel(cleaned)
     building_note = await get_quick_building_note(
         geo["formatted_address"], geo["lat"], geo["lng"], recorded
     )
@@ -302,14 +309,7 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
         raw_input=cleaned,
         building_note=building_note,
     )
-
-    # 2. 否則走地址／經緯度轉坐標
-    geo = await get_coords_from_address(cleaned)
-    if not geo:
-        return f"❌ 找不到「{cleaned}」的坐標位置，請確認地址是否正確或包含縣市名稱。"
-
-    return format_coordinate_assist_reply(geo["formatted_address"], geo["lat"], geo["lng"], raw_input=cleaned)
-
+    
 def build_agent_payload(
     address: str,
     lat: float,
