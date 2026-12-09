@@ -281,12 +281,12 @@ recorded = lookup_recorded_parcel(cleaned)
 building_note = await get_quick_building_note(
     geo["formatted_address"], geo["lat"], geo["lng"], recorded
     )
-    return format_coordinate_assist_reply(
-        geo["formatted_address"],
-        geo["lat"],
-        geo["lng"],
-        raw_input=cleaned,
-        building_note=building_note,
+return format_coordinate_assist_reply(
+    geo["formatted_address"],
+    geo["lat"],
+    geo["lng"],
+    raw_input=cleaned,
+    building_note=building_note,
     )
 async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
     """統一處理文字地址、經緯度、地段地號或 LINE 位置資訊"""
