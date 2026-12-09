@@ -288,27 +288,27 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
 
     cleaned = text.strip()
 
-    # 1. 檢查是否為「地段 + 地號」查詢
-    is_land, sec_name, land_no = is_section_land_query(cleaned)
-    if is_land:
+ # 1. 檢查是否為「地段 + 地號」查詢
+is_land, sec_name, land_no = is_section_land_query(cleaned)
+if is_land:
+    return format_land_no_assist_reply(cleaned, sec_name, land_no)
 
-    # 2. 進行地址或經緯度解析
-    geo = await get_coords_from_address(cleaned)
-    if not geo:
-        return "找不到該地址的座標資訊，請確認地址是否完整。"
+# 2. 地址或經緯度查詢（放在這裡）
+geo = await get_coords_from_address(cleaned)
+if not geo:
+    return "找不到該地址的座標資訊，請確認地址是否完整。"
 
-    # 3. 必須在確認 geo 存在「之後」，才能讀取 geo["lat"] 等資料
-    recorded = lookup_recorded_parcel(cleaned)
-    building_note = await get_quick_building_note(
-        geo["formatted_address"], geo["lat"], geo["lng"], recorded
-    )
-    return format_coordinate_assist_reply(
-        geo["formatted_address"],
-        geo["lat"],
-        geo["lng"],
-        raw_input=cleaned,
-        building_note=building_note,
-    )
+recorded = lookup_recorded_parcel(cleaned)
+building_note = await get_quick_building_note(
+    geo["formatted_address"], geo["lat"], geo["lng"], recorded
+)
+return format_coordinate_assist_reply(
+    geo["formatted_address"],
+    geo["lat"],
+    geo["lng"],
+    raw_input=cleaned,
+    building_note=building_note,
+)
     
 def build_agent_payload(
     address: str,
