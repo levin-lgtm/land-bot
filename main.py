@@ -114,12 +114,23 @@ KNOWN_PARCELS = {
 import json
 import xml.etree.ElementTree as ET
 
-PARCEL_LOOKUP = {
-    "永安北路二段45號": {"district": "新北市三重區", "section": "二重段", "land_no": "0120-0000"},
-    "哈密街61號": {"district": "臺北市大同區", "section": "大龍段二小段", "land_no": "0088-0000"},
-    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段", "land_no": "0015-0000"},
+RECORDED_PARCELS = {
+    "新北市板橋區新民里縣民大道二段7號": {
+        "district": "板橋區",
+        "section": "新板段",
+        "land_no": "0015-0000",
+    },
+    "新北市淡水區中正路1號": {
+        "district": "淡水區",
+        "section": "",  # 請填入實際地段名稱，例如 "淡水段"
+        "land_no": "",  # 請填入實際地號，例如 "0001-0000"
+    },
+    "新北市三重區仁華里永安北路二段45號": {
+        "district": "三重區",
+        "section": "",  # 請填入實際地段名稱，例如 "仁華段"
+        "land_no": "",  # 請填入實際地號，例如 "0045-0000"
+    },
 }
-
 
 def _extract_from_xml(xml_text: str, tags: tuple[str, ...]) -> str:
     try:
