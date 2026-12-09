@@ -16,7 +16,8 @@ LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
 LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "")
 META_PAGE_ACCESS_TOKEN = os.getenv("META_PAGE_ACCESS_TOKEN", "")
 META_VERIFY_TOKEN = os.getenv("META_VERIFY_TOKEN", "my_land_bot_verify_2026")
-
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+AI_AGENT_WEBHOOK_URL = os.getenv("AI_AGENT_WEBHOOK_URL", "")
 
 # ==========================================
 # 核心功能 1：地址轉經緯度 (Google Geocoding)
@@ -235,8 +236,14 @@ def is_section_land_query(text: str) -> tuple[bool, str, str]:
 
     return False, "", ""
 
-def format_coordinate_assist_reply(address: str, lat: float, lng: float, raw_input: str = "") -> str:
-    """回傳坐標、已紀錄地段地號（若有）與國土測繪圖資連結"""
+def format_coordinate_assist_reply(
+    address: str,
+    lat: float,
+    lng: float,
+    raw_input: str = "",
+    building_note: str = "",
+) -> str:
+    """回傳坐標、已紀錄地段地號、國土測繪圖資連結與建築初判提示"""
     map_url = build_nlsc_map_url(lat, lng, zoom=18)
     recorded = lookup_recorded_parcel(raw_input or address)
 
@@ -250,13 +257,15 @@ def format_coordinate_assist_reply(address: str, lat: float, lng: float, raw_inp
             "🧭 地段地號：尚未收錄（待 AI Agent 接手查詢，或點下方圖資核對）\n"
         )
 
+    note_line = f"\n{building_note}" if building_note else ""
+
     return (
         f"📍 查詢位置：{address}\n"
         f"🗺️ 坐標：{lat:.6f}, {lng:.6f}\n"
         f"{parcel_lines}"
         f"🔗 國土測繪圖資：{map_url}"
+        f"{note_line}"
     )
-
 
 def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> str:
     """針對輸入『地段＋地號』的輔助回覆"""
@@ -268,6 +277,17 @@ def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> s
         f"🔗 國土測繪圖資：{base_map_url}"
     )
 
+recorded = lookup_recorded_parcel(cleaned)
+    building_note = await get_quick_building_note(
+        geo["formatted_address"], geo["lat"], geo["lng"], recorded
+    )
+    return format_coordinate_assist_reply(
+        geo["formatted_address"],
+        geo["lat"],
+        geo["lng"],
+        raw_input=cleaned,
+        building_note=building_note,
+    )
 
 async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
     """統一處理文字地址、經緯度、地段地號或 LINE 位置資訊"""
@@ -290,6 +310,74 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
         return f"❌ 找不到「{cleaned}」的坐標位置，請確認地址是否正確或包含縣市名稱。"
 
     return format_coordinate_assist_reply(geo["formatted_address"], geo["lat"], geo["lng"], raw_input=cleaned)
+
+def build_agent_payload(
+    address: str,
+    lat: float,
+    lng: float,
+    raw_input: str = "",
+    recorded: dict | None = None,
+) -> dict:
+    """整理給後續 AI Agent（Make / n8n）使用的標準 JSON 格式"""
+    return {
+        "source": "land-bot",
+        "raw_input": raw_input,
+        "formatted_address": address,
+        "coordinates": {"lat": lat, "lng": lng},
+        "nlsc_map_url": build_nlsc_map_url(lat, lng, zoom=18),
+        "recorded_parcel": recorded,
+        "tasks": [
+            "lookup_cadastral_parcel",
+            "lookup_land_use_zoning",
+            "check_building_feasibility",
+        ],
+    }
+
+
+async def get_quick_building_note(address: str, lat: float, lng: float, recorded: dict | None) -> str:
+    """若已設定 GEMINI_API_KEY，提供簡短的使用分區與建築查核提醒（非正式行政處分）"""
+    if not GEMINI_API_KEY:
+        return "🏗️ 建築初判：需由 AI Agent 核對「土地使用分區、臨路建築線、套繪／限建」"
+
+    parcel_hint = (
+        f"已知紀錄：{recorded.get('district', '')} {recorded.get('section', '')} {recorded.get('land_no', '')}"
+        if recorded
+        else "尚無已知地段地號紀錄"
+    )
+    prompt = (
+        f"你是台灣建築與土地開發助理。針對地址「{address}」（坐標 {lat:.6f}, {lng:.6f}，{parcel_hint}），"
+        "請用繁體中文給出 3 點精簡提醒（每點不超過 25 字）："
+        "1. 常見需確認之土地使用分區或管制重點；2. 能否建築關鍵看臨路／建築線與套繪；3. 建議下一步查核方向。"
+        "末端請註明僅供初判參考。"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(url, json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts).strip()
+                if text:
+                    return f"🏗️ 建築初判提醒：\n{text}"
+    except Exception as exc:
+        print(f"Quick building note error: {exc}")
+
+    return "🏗️ 建築初判：需由 AI Agent 核對「土地使用分區、臨路建築線、套繪／限建」"
+
+
+async def forward_to_ai_agent(payload: dict) -> None:
+    """將結構化資料非同步推送至外部 AI Agent Webhook（如 Make / n8n）"""
+    if not AI_AGENT_WEBHOOK_URL:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(AI_AGENT_WEBHOOK_URL, json=payload)
+            if resp.status_code >= 400:
+                print(f"AI Agent webhook error ({resp.status_code}): {resp.text}")
+    except Exception as exc:
+        print(f"AI Agent webhook exception: {exc}")
 
 async def reply_line_message(reply_token: str, text: str):
     if not LINE_CHANNEL_ACCESS_TOKEN or not reply_token:
@@ -316,7 +404,7 @@ def verify_line_signature(body_bytes: bytes, signature: str) -> bool:
     expected = base64.b64encode(mac).decode("utf-8")
     return hmac.compare_digest(expected, signature)
 
-
+import asyncio
 @app.post("/webhook/line")
 async def line_webhook(request: Request, x_line_signature: str = Header(None, alias="X-Line-Signature")):
     body_bytes = await request.body()
@@ -333,13 +421,39 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None, al
         msg_type = message.get("type")
 
         if msg_type == "text":
-            reply_text = await process_user_query(text=message.get("text", ""))
+            raw_text = message.get("text", "")
+            reply_text = await process_user_query(text=raw_text)
+
+            # 若有成功解析出坐標，背景推送 JSON 給 AI Agent（未設定 AI_AGENT_WEBHOOK_URL 時會直接略過）
+            geo = await get_coords_from_address(raw_text)
+            if geo:
+                payload = build_agent_payload(
+                    address=geo["formatted_address"],
+                    lat=geo["lat"],
+                    lng=geo["lng"],
+                    raw_input=raw_text.strip(),
+                    recorded=lookup_recorded_parcel(raw_text.strip()),
+                )
+                asyncio.create_task(forward_to_ai_agent(payload))
+
             await reply_line_message(reply_token, reply_text)
+
         elif msg_type == "location":
-            reply_text = await process_user_query(
-                lat=message.get("latitude"),
-                lng=message.get("longitude"),
-            )
+            lat = message.get("latitude")
+            lng = message.get("longitude")
+            addr_label = message.get("address") or f"位置資訊 ({lat:.6f}, {lng:.6f})"
+            reply_text = await process_user_query(lat=lat, lng=lng)
+
+            if lat is not None and lng is not None:
+                payload = build_agent_payload(
+                    address=addr_label,
+                    lat=float(lat),
+                    lng=float(lng),
+                    raw_input=addr_label,
+                    recorded=lookup_recorded_parcel(addr_label),
+                )
+                asyncio.create_task(forward_to_ai_agent(payload))
+
             await reply_line_message(reply_token, reply_text)
 
     return {"status": "ok"}
