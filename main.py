@@ -269,38 +269,6 @@ def format_coordinate_assist_reply(
     )
 
 async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
-    """統一處理文字地址、經緯度或 LINE 位置資訊"""
-    if lat is not None and lng is not None:
-        return format_coordinate_assist_reply(f"位置資訊 ({lat:.6f}, {lng:.6f})", lat, lng)
-
-    if not text or not text.strip():
-        return "請輸入台灣地址、經緯度（如 25.175,121.440）、地段地號，或直接傳送位置資訊。"
-
-    cleaned = text.strip()
-
-    # 1. 檢查是否為「地段 + 地號」查詢
-    is_land, sec_name, land_no = is_section_land_query(cleaned)
-    if is_land:
-        return format_land_no_assist_reply(cleaned, sec_name, land_no)
-
-    # 2. 進行地址或經緯度解析
-    geo = await get_coords_from_address(cleaned)
-    if not geo:
-        return "找不到該地址的座標資訊，請確認地址是否完整。"
-
-    recorded = lookup_recorded_parcel(cleaned)
-    building_note = await get_quick_building_note(
-        geo["formatted_address"], geo["lat"], geo["lng"], recorded
-    )
-    return format_coordinate_assist_reply(
-        geo["formatted_address"],
-        geo["lat"],
-        geo["lng"],
-        raw_input=cleaned,
-        building_note=building_note,
-    )
-
-async def process_user_query(text: str = None, lat: float = None, lng: float = None) -> str:
     """統一處理文字地址、經緯度、地段地號或 LINE 位置資訊"""
     if lat is not None and lng is not None:
         return format_coordinate_assist_reply(f"位置資訊 ({lat:.6f}, {lng:.6f})", lat, lng)
