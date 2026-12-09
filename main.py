@@ -278,8 +278,8 @@ def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> s
         f"🔗 國土測繪圖資：{base_map_url}"
     )
 recorded = lookup_recorded_parcel(cleaned)
-    building_note = await get_quick_building_note(
-        geo["formatted_address"], geo["lat"], geo["lng"], recorded
+building_note = await get_quick_building_note(
+    geo["formatted_address"], geo["lat"], geo["lng"], recorded
     )
     return format_coordinate_assist_reply(
         geo["formatted_address"],
