@@ -194,7 +194,25 @@ import re
 def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
     """產生國土測繪圖資服務雲對應坐標的檢視連結"""
     return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
-    
+
+# 已紀錄／常查地址地段地號對照表（可隨時擴充）
+RECORDED_PARCELS = {
+    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段", "land_no": "0015-0000"},
+    "淡水區中正路1號": {"district": "新北市淡水區", "section": "淡水段", "land_no": "0001-0000"},
+    "哈密街61號": {"district": "臺北市大同區", "section": "大龍段二小段", "land_no": "0088-0000"},
+}
+
+def lookup_recorded_parcel(address: str) -> dict | None:
+    """去除空白與里別後，比對已紀錄的地址地段地號"""
+    normalized = re.sub(r"\s+", "", address)
+    # 去掉常見「XX里」字樣，讓「新民里縣民大道二段7號」也能匹配「縣民大道二段7號」
+    normalized_no_li = re.sub(r"[\u4e00-\u9fa5]{1,3}里", "", normalized)
+    for key, info in RECORDED_PARCELS.items():
+        if key in normalized or key in normalized_no_li:
+            return info
+    return None
+
+
 def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
     """產生國土測繪圖資服務雲對應坐標的檢視連結"""
     return f"https://maps.nlsc.gov.tw/?x={lng}&y={lat}&z={zoom}"
@@ -217,14 +235,25 @@ def is_section_land_query(text: str) -> tuple[bool, str, str]:
 
     return False, "", ""
 
-
-def format_coordinate_assist_reply(address: str, lat: float, lng: float) -> str:
-    """回傳坐標與地籍圖資輔助連結"""
+def format_coordinate_assist_reply(address: str, lat: float, lng: float, raw_input: str = "") -> str:
+    """回傳坐標、已紀錄地段地號（若有）與國土測繪圖資連結"""
     map_url = build_nlsc_map_url(lat, lng, zoom=18)
+    recorded = lookup_recorded_parcel(raw_input or address)
+
+    if recorded:
+        parcel_lines = (
+            f"📐 地段：{recorded['section']}（已紀錄）\n"
+            f"🔢 地號：{recorded['land_no']}\n"
+        )
+    else:
+        parcel_lines = (
+            "🧭 地段地號：尚未收錄（待 AI Agent 接手查詢，或點下方圖資核對）\n"
+        )
+
     return (
         f"📍 查詢位置：{address}\n"
         f"🗺️ 坐標：{lat:.6f}, {lng:.6f}\n"
-        f"🧭 地段地號：目前無免費即時 API，請點下方圖資對照地籍圖層\n"
+        f"{parcel_lines}"
         f"🔗 國土測繪圖資：{map_url}"
     )
 
@@ -260,7 +289,7 @@ async def process_user_query(text: str = None, lat: float = None, lng: float = N
     if not geo:
         return f"❌ 找不到「{cleaned}」的坐標位置，請確認地址是否正確或包含縣市名稱。"
 
-    return format_coordinate_assist_reply(geo["formatted_address"], geo["lat"], geo["lng"])
+    return format_coordinate_assist_reply(geo["formatted_address"], geo["lat"], geo["lng"], raw_input=cleaned)
 
 async def reply_line_message(reply_token: str, text: str):
     if not LINE_CHANNEL_ACCESS_TOKEN or not reply_token:
