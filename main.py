@@ -262,6 +262,47 @@ def _calc_area_by_ratio(area_text: str, ratio_text: str, is_percent: bool = True
     factor = ratio_num / 100.0 if is_percent else ratio_num
     return f"{area_num * factor:.2f} 平方公尺"
 
+def _build_architectural_proposal(
+    area_text: str,
+    bcr_text: str,
+    far_text: str,
+    built_area_text: str,
+    floor_area_text: str,
+    zoning_text: str,
+) -> str:
+    """依土地面積、建蔽率、容積率與計算結果產出初步建築量體與配置建議"""
+    area_num = _parse_number(area_text)
+    bcr_num = _parse_number(bcr_text)
+    far_num = _parse_number(far_text)
+    built_num = _parse_number(built_area_text)
+    floor_num = _parse_number(floor_area_text)
+
+    if (
+        area_num is None
+        or bcr_num is None
+        or far_num is None
+        or built_num is None
+        or floor_num is None
+        or area_num <= 0
+    ):
+        return (
+            "📐 建築量體初判：資料尚不齊全，補齊面積、建蔽率與容積率後可估算建蔽面積、容積樓地板與量體配置"
+        )
+
+    open_space_m2 = max(area_num - built_num, 0.0)
+    # 以每層約 8,000 平方公尺容積樓地板估算參考層數區間（僅供量體配置參考）
+    ref_floor_unit = 8000.0
+    est_floors = max(1, round(floor_num / ref_floor_unit))
+
+    return (
+        "📐 建築量體與配置初判（僅供前期規劃參考，須依分區管制與建築法規核算）：\n"
+        f"• 法定空地參考留設：約 {open_space_m2:.2f} 平方公尺（基地面積減最大建蔽面積）\n"
+        f"• 量體配置建議：低層（1～3F）可採較高覆蓋率配置人流轉運／大廳／商業服務並留設出入口廣場；"
+        f"中高層建議收斂主量體或分棟配置，依每層約 {ref_floor_unit:.0f} m² 容積量體估算參考約 {est_floors} 層量級，"
+        f"地下層集中配置停車、裝卸與機電以減少地面人車交織\n"
+        f"• 分區提醒（{zoning_text}）：實際建蔽、容積、退縮、高度與用途限制仍以官方分區管制及建築師簽證為準"
+    )
+
 
 def format_coordinate_assist_reply(
     address: str,
@@ -314,7 +355,6 @@ def format_coordinate_assist_reply(
             or ("200%" if "新板段一小段" in str(section_val) else "待查核")
         )
 
-        # 優先使用已手動指定的面積，否則由土地面積 × 建蔽率 / 容積率自動計算
         built_area_val = (
             recorded.get("built_area_m2")
             or recorded.get("max_built_area")
@@ -324,6 +364,15 @@ def format_coordinate_assist_reply(
             recorded.get("floor_area_m2")
             or recorded.get("max_floor_area")
             or _calc_area_by_ratio(area_val, far_val, is_percent=True)
+        )
+
+        proposal_text = _build_architectural_proposal(
+            area_text=area_val,
+            bcr_text=bcr_val,
+            far_text=far_val,
+            built_area_text=built_area_val,
+            floor_area_text=floor_area_val,
+            zoning_text=zoning_val,
         )
 
         parcel_lines = (
@@ -337,6 +386,7 @@ def format_coordinate_assist_reply(
             f"🏢 容積率：{far_val}\n"
             f"📐 建蔽面積：{built_area_val}\n"
             f"🏬 容積樓地板面積：{floor_area_val}\n"
+            f"{proposal_text}\n"
         )
     else:
         parcel_lines = (
@@ -360,7 +410,6 @@ def format_coordinate_assist_reply(
         f"🔗 國土測繪圖資：{map_url}"
         f"{note_line}"
     )
-
 
 def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> str:
     """針對輸入『地段＋地號』的輔助回覆"""
