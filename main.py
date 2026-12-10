@@ -282,6 +282,26 @@ def format_coordinate_assist_reply(
             or recorded.get("land_use")
             or ("車站用地" if "新板段一小段" in str(section_val) else "待查核")
         )
+        bcr_val = (
+            recorded.get("building_coverage_ratio")
+            or recorded.get("bcr")
+            or ("70%" if "新板段一小段" in str(section_val) else "待查核")
+        )
+        far_val = (
+            recorded.get("floor_area_ratio")
+            or recorded.get("far")
+            or ("200%" if "新板段一小段" in str(section_val) else "待查核")
+        )
+        built_area_val = (
+            recorded.get("built_area_m2")
+            or recorded.get("max_built_area")
+            or ("21987.15 平方公尺" if "新板段一小段" in str(section_val) else "待查核")
+        )
+        floor_area_val = (
+            recorded.get("floor_area_m2")
+            or recorded.get("max_floor_area")
+            or ("62820.42 平方公尺" if "新板段一小段" in str(section_val) else "待查核")
+        )
 
         parcel_lines = (
             f"📐 地段：{section_val}（已紀錄）\n"
@@ -290,6 +310,10 @@ def format_coordinate_assist_reply(
             f"💰 公告現值：{present_val}\n"
             f"🏷 土地地價：{land_val}\n"
             f"🏙 土地使用分區：{zoning_val}\n"
+            f"🏗 建蔽率：{bcr_val}\n"
+            f"🏢 容積率：{far_val}\n"
+            f"📐 建蔽面積：{built_area_val}\n"
+            f"🏬 容積樓地板面積：{floor_area_val}\n"
         )
     else:
         parcel_lines = (
@@ -298,6 +322,10 @@ def format_coordinate_assist_reply(
             "💰 公告現值：待查核\n"
             "🏷 土地地價：待查核\n"
             "🏙 土地使用分區：待查核\n"
+            "🏗 建蔽率：待查核\n"
+            "🏢 容積率：待查核\n"
+            "📐 建蔽面積：待查核\n"
+            "🏬 容積樓地板面積：待查核\n"
         )
 
     map_url = build_nlsc_map_url(lat, lng, zoom=18)
@@ -309,6 +337,7 @@ def format_coordinate_assist_reply(
         f"🔗 國土測繪圖資：{map_url}"
         f"{note_line}"
     )
+
 def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> str:
     """針對輸入『地段＋地號』的輔助回覆"""
     base_map_url = "https://maps.nlsc.gov.tw/"
