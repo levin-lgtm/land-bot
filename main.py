@@ -23,6 +23,61 @@ AI_AGENT_WEBHOOK_URL = os.getenv("AI_AGENT_WEBHOOK_URL", "")
 # ==========================================
 # 核心功能 1：地址轉經緯度 (Google Geocoding)
 # ==========================================
+
+import os
+from fastapi.staticfiles import StaticFiles
+
+os.makedirs("static", exist_ok=True)
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+def get_parcel_plan_image_url(request: Request, recorded: dict | None) -> str | None:
+    """若該地塊有對應的 2D 平面配置圖，回傳公開 HTTPS 網址；無則回傳 None"""
+    if not recorded:
+        return None
+    sec = str(recorded.get("section") or recorded.get("sec_name") or "")
+    land_no = str(recorded.get("land_no") or recorded.get("landNo") or "")
+    if "新板段一小段" in sec and "0015" in land_no:
+        filename = "site_plan_banqiao_0176_0015.jpg"
+        if os.path.exists(os.path.join("static", filename)):
+            base_url = os.getenv("PUBLIC_BASE_URL", "https://land-bot.onrender.com").rstrip("/")
+            return f"{base_url}/static/{filename}"
+    return None
+
+
+async def send_line_reply_with_plan(
+    reply_token: str,
+    reply_text: str,
+    image_url: str | None = None,
+) -> None:
+    """透過 LINE Reply API 回覆文字；若有 image_url 則一併附帶圖片訊息"""
+    url = "https://api.line.me/v2/bot/message/reply"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}",
+    }
+    messages: list[dict] = [
+        {
+            "type": "text",
+            "text": reply_text[:4900],
+        }
+    ]
+    if image_url:
+        messages.append(
+            {
+                "type": "image",
+                "originalContentUrl": image_url,
+                "previewImageUrl": image_url,
+            }
+        )
+
+    payload = {
+        "replyToken": reply_token,
+        "messages": messages,
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
 async def get_coords_from_address(address: str):
     cleaned = address.strip()
     if not cleaned:
