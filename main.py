@@ -117,18 +117,30 @@ import xml.etree.ElementTree as ET
 RECORDED_PARCELS = {
     "新北市板橋區新民里縣民大道二段7號": {
         "district": "板橋區",
-        "section": "新板段",
-        "land_no": "0015-0000",
+        "section": "0176 新板段一小段",
+        "land_no": "00150000",
+        "area_m2": "31410.21 平方公尺",
+        "announced_present_value": "797000 元/平方公尺",
+        "announced_land_value": "159000 元/平方公尺",
+        "zoning": "車站用地",
     },
     "新北市淡水區中正路1號": {
         "district": "淡水區",
-        "section": "",  # 請填入實際地段名稱，例如 "淡水段"
-        "land_no": "",  # 請填入實際地號，例如 "0001-0000"
+        "section": "",
+        "land_no": "",
+        "area_m2": "",
+        "announced_present_value": "",
+        "announced_land_value": "",
+        "zoning": "",
     },
     "新北市三重區仁華里永安北路二段45號": {
         "district": "三重區",
-        "section": "",  # 請填入實際地段名稱，例如 "仁華段"
-        "land_no": "",  # 請填入實際地號，例如 "0045-0000"
+        "section": "",
+        "land_no": "",
+        "area_m2": "",
+        "announced_present_value": "",
+        "announced_land_value": "",
+        "zoning": "",
     },
 }
 
