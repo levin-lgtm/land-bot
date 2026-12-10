@@ -124,24 +124,6 @@ RECORDED_PARCELS = {
         "announced_land_value": "159000 元/平方公尺",
         "zoning": "車站用地",
     },
-    "新北市淡水區中正路1號": {
-        "district": "淡水區",
-        "section": "",
-        "land_no": "",
-        "area_m2": "",
-        "announced_present_value": "",
-        "announced_land_value": "",
-        "zoning": "",
-    },
-    "新北市三重區仁華里永安北路二段45號": {
-        "district": "三重區",
-        "section": "",
-        "land_no": "",
-        "area_m2": "",
-        "announced_present_value": "",
-        "announced_land_value": "",
-        "zoning": "",
-    },
 }
 
 def _extract_from_xml(xml_text: str, tags: tuple[str, ...]) -> str:
