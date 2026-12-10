@@ -267,30 +267,41 @@ def format_coordinate_assist_reply(
     raw_input: str = "",
     building_note: str = "",
 ) -> str:
-    """回傳坐標、已紀錄地段地號、國土測繪圖資連結與建築初判提示"""
-    map_url = build_nlsc_map_url(lat, lng, zoom=18)
     recorded = lookup_recorded_parcel(raw_input or address)
-
     if recorded:
+        section_val = recorded.get("section") or "未紀錄"
+        land_no_val = recorded.get("land_no") or "未紀錄"
+        area_val = recorded.get("area_m2") or "待查核"
+        present_val = recorded.get("announced_present_value") or "待查核"
+        land_val = recorded.get("announced_land_value") or "待查核"
+        zoning_val = recorded.get("zoning") or "待查核"
+
         parcel_lines = (
-            f"📐 地段：{recorded['section']}（已紀錄）\n"
-            f"🔢 地號：{recorded['land_no']}\n"
+            f"📐 地段：{section_val}（已紀錄）\n"
+            f"🔢 地號：{land_no_val}\n"
+            f"📏 土地面積：{area_val}\n"
+            f"💰 公告現值：{present_val}\n"
+            f"🏷 土地地價：{land_val}\n"
+            f"🏙 土地使用分區：{zoning_val}\n"
         )
     else:
         parcel_lines = (
-            "🧭 地段地號：尚未收錄（待 AI Agent 接手查詢，或點下方圖資核對）\n"
+            "🧭 地段地號：目前無免費即時 API，請點下方圖資對照地籍圖層\n"
+            "📏 土地面積：待查核\n"
+            "💰 公告現值：待查核\n"
+            "🏷 土地地價：待查核\n"
+            "🏙 土地使用分區：待查核\n"
         )
 
+    map_url = build_nlsc_map_url(lat, lng, zoom=18)
     note_line = f"\n{building_note}" if building_note else ""
-
     return (
         f"📍 查詢位置：{address}\n"
-        f"🗺️ 坐標：{lat:.6f}, {lng:.6f}\n"
+        f"🗺 座標：{lat:.6f}, {lng:.6f}\n"
         f"{parcel_lines}"
         f"🔗 國土測繪圖資：{map_url}"
         f"{note_line}"
     )
-
 def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> str:
     """針對輸入『地段＋地號』的輔助回覆"""
     base_map_url = "https://maps.nlsc.gov.tw/"
