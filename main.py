@@ -242,6 +242,27 @@ def is_section_land_query(text: str) -> tuple[bool, str, str]:
 
     return False, "", ""
 
+def _parse_number(text: str) -> float | None:
+    if not text:
+        return None
+    match = re.search(r"[-+]?\d+(?:\.\d+)?", str(text).replace(",", ""))
+    if not match:
+        return None
+    try:
+        return float(match.group(0))
+    except ValueError:
+        return None
+
+
+def _calc_area_by_ratio(area_text: str, ratio_text: str, is_percent: bool = True) -> str:
+    area_num = _parse_number(area_text)
+    ratio_num = _parse_number(ratio_text)
+    if area_num is None or ratio_num is None:
+        return "待查核"
+    factor = ratio_num / 100.0 if is_percent else ratio_num
+    return f"{area_num * factor:.2f} 平方公尺"
+
+
 def format_coordinate_assist_reply(
     address: str,
     lat: float,
@@ -292,15 +313,17 @@ def format_coordinate_assist_reply(
             or recorded.get("far")
             or ("200%" if "新板段一小段" in str(section_val) else "待查核")
         )
+
+        # 優先使用已手動指定的面積，否則由土地面積 × 建蔽率 / 容積率自動計算
         built_area_val = (
             recorded.get("built_area_m2")
             or recorded.get("max_built_area")
-            or ("21987.15 平方公尺" if "新板段一小段" in str(section_val) else "待查核")
+            or _calc_area_by_ratio(area_val, bcr_val, is_percent=True)
         )
         floor_area_val = (
             recorded.get("floor_area_m2")
             or recorded.get("max_floor_area")
-            or ("62820.42 平方公尺" if "新板段一小段" in str(section_val) else "待查核")
+            or _calc_area_by_ratio(area_val, far_val, is_percent=True)
         )
 
         parcel_lines = (
@@ -337,6 +360,7 @@ def format_coordinate_assist_reply(
         f"🔗 國土測繪圖資：{map_url}"
         f"{note_line}"
     )
+
 
 def format_land_no_assist_reply(raw_text: str, sec_name: str, land_no: str) -> str:
     """針對輸入『地段＋地號』的輔助回覆"""
