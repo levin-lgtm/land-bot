@@ -204,7 +204,7 @@ def build_nlsc_map_url(lat: float, lng: float, zoom: int = 18) -> str:
 
 # 已紀錄／常查地址地段地號對照表（可隨時擴充）
 RECORDED_PARCELS = {
-    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段", "land_no": "0015-0000"},
+    "縣民大道二段7號": {"district": "新北市板橋區", "section": "新板段一小段", "land_no": "0015-0000"},
     "淡水區中正路1號": {"district": "新北市淡水區", "section": "淡水段", "land_no": "0001-0000"},
     "哈密街61號": {"district": "臺北市大同區", "section": "大龍段二小段", "land_no": "0088-0000"},
 }
