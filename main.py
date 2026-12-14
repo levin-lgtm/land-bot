@@ -805,7 +805,7 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None, al
     
 async def line_webhook(request: Request, x_line_signature: str = Header(None)):
     body = await request.body()
-    
+
     # 驗證 LINE 簽章
     if LINE_CHANNEL_SECRET:
         hash_val = hmac.new(LINE_CHANNEL_SECRET.encode("utf-8"), body, hashlib.sha256).digest()
@@ -824,30 +824,27 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None)):
                 reply_text = await process_user_query(text=msg.get("text"))
             elif msg_type == "location":
                 reply_text = await process_user_query(lat=msg.get("latitude"), lng=msg.get("longitude"))
-        elif msg_type == "image":
-            message_id = message.get("id")
-            try:
-                img_bytes = await download_line_image_bytes(message_id)
-                zip_url, vertex_count, area_val = extract_parcel_dxf_from_screenshot(img_bytes)
-                reply_text = (
-                    f"📐 已自動擷取紅色宗地輪廓並轉成 CAD 檔！\n"
-                    f"• 轉折界址點數：{vertex_count} 點\n"
-                    f"• 輸出圖層：PARCEL_BOUNDARY、DIMENSIONS、PARCEL_INFO\n"
-                    f"• 內含檔案：cadastral_parcel.dxf ＋ parcel_preview.png\n"
-                    f"📦 點擊下載 ZIP：\n{zip_url}\n"
-                    f"💡 提示：匯入 CAD 後若需依登記面積精準縮放，請使用 SCALE 指令調整比例。"
-                )
-            except Exception as exc:
-                reply_text = f"⚠️ 無法從圖片擷取宗地 DXF：{exc}\n請直接傳送「地籍圖資網路便民服務系統」查詢後的完整螢幕截圖。"
-
-            await reply_line_message(reply_token, reply_text)
+            elif msg_type == "image":
+                message_id = msg.get("id")
+                try:
+                    img_bytes = await download_line_image_bytes(message_id)
+                    zip_url, vertex_count, area_val = extract_parcel_dxf_from_screenshot(img_bytes)
+                    reply_text = (
+                        f"📐 已自動擷取紅色宗地輪廓並轉成 CAD 檔！\n"
+                        f"• 轉折界址點數：{vertex_count} 點\n"
+                        f"• 輸出圖層：PARCEL_BOUNDARY、DIMENSIONS、PARCEL_INFO\n"
+                        f"• 內含檔案：cadastral_parcel.dxf ＋ parcel_preview.png\n"
+                        f"📦 點擊下載 ZIP：\n{zip_url}\n"
+                        f"💡 提示：匯入 CAD 後若需依登記面積精準縮放，請使用 SCALE 指令調整比例。"
+                    )
+                except Exception as exc:
+                    reply_text = f"⚠️ 無法從圖片擷取宗地 DXF：{exc}\n請直接傳送「地籍圖資網路便民服務系統」查詢後的完整螢幕截圖。"
             else:
-                reply_text = "目前僅支援「輸入地址文字」或「傳送位置資訊」查詢地號喔！"
+                reply_text = "目前僅支援「輸入地址文字」、「傳送位置資訊」或「傳送地籍圖資截圖」喔！"
 
             await reply_line_message(reply_token, reply_text)
 
     return {"status": "ok"}
-
 
 async def reply_line_message(reply_token: str, text: str):
     url = "https://api.line.me/v2/bot/message/reply"
