@@ -824,7 +824,7 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None)):
                 reply_text = await process_user_query(text=msg.get("text"))
             elif msg_type == "location":
                 reply_text = await process_user_query(lat=msg.get("latitude"), lng=msg.get("longitude"))
-            elif msg_type == "image":
+        elif msg_type == "image":
             message_id = message.get("id")
             try:
                 img_bytes = await download_line_image_bytes(message_id)
