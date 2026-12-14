@@ -733,6 +733,7 @@ def verify_line_signature(body_bytes: bytes, signature: str) -> bool:
     expected = base64.b64encode(mac).decode("utf-8")
     return hmac.compare_digest(expected, signature)
 
+
 @app.get("/download/{filename}")
 async def download_exported_file(filename: str):
     safe_name = os.path.basename(filename)
@@ -740,6 +741,7 @@ async def download_exported_file(filename: str):
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="檔案已過期或不存在，請重新傳送截圖產生")
     return FileResponse(file_path, media_type="application/zip", filename=safe_name)
+
 
 async def download_line_image_bytes(message_id: str) -> bytes:
     url = f"https://api-data.line.me/v2/bot/message/{message_id}/content"
@@ -749,7 +751,7 @@ async def download_line_image_bytes(message_id: str) -> bytes:
         resp.raise_for_status()
         return resp.content
 
-import asyncio
+
 @app.post("/webhook/line")
 async def line_webhook(request: Request, x_line_signature: str = Header(None, alias="X-Line-Signature")):
     body_bytes = await request.body()
@@ -769,7 +771,6 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None, al
             raw_text = message.get("text", "")
             reply_text = await process_user_query(text=raw_text)
 
-            # 若有成功解析出坐標，背景推送 JSON 給 AI Agent（未設定 AI_AGENT_WEBHOOK_URL 時會直接略過）
             geo = await get_coords_from_address(raw_text)
             if geo:
                 payload = build_agent_payload(
@@ -800,6 +801,30 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None, al
                 asyncio.create_task(forward_to_ai_agent(payload))
 
             await reply_line_message(reply_token, reply_text)
+
+        elif msg_type == "image":
+            message_id = message.get("id")
+            try:
+                img_bytes = await download_line_image_bytes(message_id)
+                zip_url, vertex_count, area_val = extract_parcel_dxf_from_screenshot(img_bytes)
+                reply_text = (
+                    f"📐 已自動擷取紅色宗地輪廓並轉成 CAD 檔！\n"
+                    f"• 轉折界址點數：{vertex_count} 點\n"
+                    f"• 輸出圖層：PARCEL_BOUNDARY、DIMENSIONS、PARCEL_INFO\n"
+                    f"• 內含檔案：cadastral_parcel.dxf ＋ parcel_preview.png\n"
+                    f"📦 點擊下載 ZIP：\n{zip_url}\n"
+                    f"💡 提示：匯入 CAD 後若需依登記面積精準縮放，請使用 SCALE 指令調整比例。"
+                )
+            except Exception as exc:
+                reply_text = f"⚠️ 無法從圖片擷取宗地 DXF：{exc}\n請直接傳送「地籍圖資網路便民服務系統」查詢後的完整螢幕截圖。"
+
+            await reply_line_message(reply_token, reply_text)
+
+        else:
+            await reply_line_message(
+                reply_token,
+                "目前僅支援「輸入地址文字」、「傳送位置資訊」或「傳送地籍圖資截圖」喔！",
+            )
 
     return {"status": "ok"}
     
