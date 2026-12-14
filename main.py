@@ -536,6 +536,29 @@ def build_agent_payload(
             "check_building_feasibility",
         ],
     }
+    
+def build_recorded_parcel_dxf_zip(section: str, land_no: str) -> tuple[str, str] | None:
+    """生成宗地 DXF 檔並打包為 ZIP 存至 static 目錄，回傳 (地籍標籤, 下載網址)"""
+    os.makedirs("static", exist_ok=True)
+    parcel_label = f"{section} {land_no}"
+    file_id = uuid.uuid4().hex[:8]
+    zip_filename = f"parcel_{land_no}_{file_id}.zip"
+    zip_path = os.path.join("static", zip_filename)
+
+    # 簡易 R12 DXF 宗地示意框線（可依實際地籍座標替換頂點）
+    dxf_content = (
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nLWPOLYLINE\n8\nPARCEL\n90\n4\n70\n1\n"
+        "10\n0.0\n20\n0.0\n10\n100.0\n20\n0.0\n"
+        "10\n100.0\n20\n100.0\n10\n0.0\n20\n100.0\n"
+        "0\nENDSEC\n0\nEOF\n"
+    )
+
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{section}_{land_no}.dxf", dxf_content)
+
+    base_url = os.getenv("RENDER_EXTERNAL_URL", "https://land-bot.onrender.com").rstrip("/")
+    return parcel_label, f"{base_url}/static/{zip_filename}"
 
 async def get_quick_building_note(address: str, lat: float, lng: float, recorded: dict | None = None) -> str:
     """若已設定 GEMINI_API_KEY，提供簡短的使用分區與建築初判"""
