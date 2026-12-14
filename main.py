@@ -583,6 +583,131 @@ async def forward_to_ai_agent(payload: dict) -> None:
     except Exception as exc:
         print(f"AI Agent webhook exception: {exc}")
 
+EXPORT_DIR = "/tmp/land_exports"
+os.makedirs(EXPORT_DIR, exist_ok=True)
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://land-bot.onrender.com")
+
+
+def generate_dxf_zip_from_points(
+    pts_m: np.ndarray,
+    title_lines: list[str],
+    preview_bgr: np.ndarray | None = None,
+    base_name: str = "parcel",
+) -> str:
+    """將公尺坐標點位輸出為 AutoCAD R12 相容 DXF，並連同預覽圖打包為 ZIP 回傳下載網址"""
+    file_id = f"{base_name}_{uuid.uuid4().hex[:8]}"
+    dxf_path = os.path.join(EXPORT_DIR, f"{file_id}.dxf")
+    zip_path = os.path.join(EXPORT_DIR, f"{file_id}.zip")
+
+    lines = [
+        "0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "6", "0", "ENDSEC",
+        "0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "3",
+        "0", "LAYER", "2", "PARCEL_BOUNDARY", "70", "0", "62", "1", "6", "CONTINUOUS",
+        "0", "LAYER", "2", "DIMENSIONS", "70", "0", "62", "4", "6", "CONTINUOUS",
+        "0", "LAYER", "2", "PARCEL_INFO", "70", "0", "62", "2", "6", "CONTINUOUS",
+        "0", "ENDTAB", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES",
+        "0", "POLYLINE", "8", "PARCEL_BOUNDARY", "66", "1", "70", "1",
+        "10", "0.0", "20", "0.0", "30", "0.0",
+    ]
+    for px, py in pts_m:
+        lines.extend(["0", "VERTEX", "8", "PARCEL_BOUNDARY", "10", f"{px:.4f}", "20", f"{py:.4f}", "30", "0.0"])
+    lines.extend(["0", "SEQEND", "8", "PARCEL_BOUNDARY"])
+
+    n = len(pts_m)
+    for i in range(n):
+        p1, p2 = pts_m[i], pts_m[(i + 1) % n]
+        dist = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        mx, my = (p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0
+        angle = math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
+        if angle > 90 or angle < -90:
+            angle += 180
+        lines.extend([
+            "0", "TEXT", "8", "DIMENSIONS",
+            "10", f"{mx:.4f}", "20", f"{my:.4f}", "30", "0.0",
+            "40", "2.0", "50", f"{angle:.2f}", "1", f"{dist:.2f} m",
+        ])
+
+    cx, cy = float(np.mean(pts_m[:, 0])), float(np.mean(pts_m[:, 1]))
+    for idx, txt in enumerate(title_lines):
+        lines.extend([
+            "0", "TEXT", "8", "PARCEL_INFO",
+            "10", f"{max(0.0, cx - 25.0):.4f}", "20", f"{cy + (2 - idx) * 5.0:.4f}", "30", "0.0",
+            "40", "2.5", "1", txt,
+        ])
+
+    lines.extend(["0", "ENDSEC", "0", "EOF"])
+    with open(dxf_path, "w", encoding="ascii", errors="ignore") as f:
+        f.write("\n".join(lines) + "\n")
+
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(dxf_path, arcname=f"{base_name}.dxf")
+        if preview_bgr is not None:
+            ok, buf = cv2.imencode(".png", preview_bgr)
+            if ok:
+                zf.writestr("parcel_preview.png", buf.tobytes())
+
+    return f"{PUBLIC_BASE_URL}/download/{file_id}.zip"
+
+
+def extract_parcel_dxf_from_screenshot(img_bytes: bytes, target_area_m2: float | None = None) -> tuple[str, int, float]:
+    """從地籍圖資網路便民服務系統截圖中擷取紅色高亮宗地輪廓並產出 DXF ZIP"""
+    arr = np.frombuffer(img_bytes, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("無法解析圖片格式")
+
+    h, w, _ = img.shape
+    # 聚焦右側地圖視窗（避開左側綠色查詢面板）
+    x1, y1 = int(w * 0.25), int(h * 0.12)
+    x2, y2 = int(w * 0.92), int(h * 0.92)
+    crop = img[y1:y2, x1:x2]
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    mask1 = cv2.inRange(hsv, np.array([0, 35, 140]), np.array([15, 255, 255]))
+    mask2 = cv2.inRange(hsv, np.array([165, 35, 140]), np.array([180, 255, 255]))
+    mask = cv2.bitwise_or(mask1, mask2)
+
+    kernel = np.ones((7, 7), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=3)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        raise ValueError("未偵測到紅色高亮宗地區塊，請確認截圖包含查詢後的紅色土地範圍")
+
+    largest = max(contours, key=cv2.contourArea)
+    peri = cv2.arcLength(largest, True)
+    approx = cv2.approxPolyDP(largest, 0.012 * peri, True)
+    pts_px = approx.reshape(-1, 2).astype(np.float64)
+
+    # 轉為上北下南直角坐標
+    pts_cart = np.column_stack([pts_px[:, 0], float(crop.shape[0]) - pts_px[:, 1]])
+    px_area = 0.5 * abs(np.dot(pts_cart[:, 0], np.roll(pts_cart[:, 1], -1)) - np.dot(pts_cart[:, 1], np.roll(pts_cart[:, 0], -1)))
+    if px_area <= 0:
+        raise ValueError("宗地輪廓面積異常")
+
+    # 若未指定真實面積，先以 1 px = 1 m 輸出（匯入 CAD 後可用 SCALE 依登記面積或邊長縮放）
+    scale = math.sqrt(target_area_m2 / px_area) if target_area_m2 else 1.0
+    pts_m = pts_cart * scale
+    pts_m[:, 0] -= np.min(pts_m[:, 0])
+    pts_m[:, 1] -= np.min(pts_m[:, 1])
+
+    # 繪製預覽檢核圖
+    vis = crop.copy()
+    cv2.polylines(vis, [approx], isClosed=True, color=(0, 220, 0), thickness=2)
+    for idx, pt in enumerate(approx.reshape(-1, 2)):
+        cv2.circle(vis, tuple(pt), 4, (255, 0, 0), -1)
+        cv2.putText(vis, f"P{idx+1}", tuple(pt + np.array([4, -4])), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 0, 0), 1)
+
+    area_label = f"Area: {target_area_m2:.2f} m2 (Scaled)" if target_area_m2 else "Scale: 1px = 1m (Use SCALE in CAD)"
+    zip_url = generate_dxf_zip_from_points(
+        pts_m,
+        title_lines=["Extracted from Easymap Screenshot", area_label, "Verify with official cadastral DXF"],
+        preview_bgr=vis,
+        base_name="cadastral_parcel",
+    )
+    return zip_url, len(pts_m), (target_area_m2 or px_area)
+
 async def reply_line_message(reply_token: str, text: str):
     if not LINE_CHANNEL_ACCESS_TOKEN or not reply_token:
         return
@@ -607,6 +732,22 @@ def verify_line_signature(body_bytes: bytes, signature: str) -> bool:
     mac = hmac.new(LINE_CHANNEL_SECRET.encode("utf-8"), body_bytes, hashlib.sha256).digest()
     expected = base64.b64encode(mac).decode("utf-8")
     return hmac.compare_digest(expected, signature)
+
+@app.get("/download/{filename}")
+async def download_exported_file(filename: str):
+    safe_name = os.path.basename(filename)
+    file_path = os.path.join(EXPORT_DIR, safe_name)
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="檔案已過期或不存在，請重新傳送截圖產生")
+    return FileResponse(file_path, media_type="application/zip", filename=safe_name)
+
+async def download_line_image_bytes(message_id: str) -> bytes:
+    url = f"https://api-data.line.me/v2/bot/message/{message_id}/content"
+    headers = {"Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}"}
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.get(url, headers=headers)
+        resp.raise_for_status()
+        return resp.content
 
 import asyncio
 @app.post("/webhook/line")
@@ -683,6 +824,23 @@ async def line_webhook(request: Request, x_line_signature: str = Header(None)):
                 reply_text = await process_user_query(text=msg.get("text"))
             elif msg_type == "location":
                 reply_text = await process_user_query(lat=msg.get("latitude"), lng=msg.get("longitude"))
+            elif msg_type == "image":
+            message_id = message.get("id")
+            try:
+                img_bytes = await download_line_image_bytes(message_id)
+                zip_url, vertex_count, area_val = extract_parcel_dxf_from_screenshot(img_bytes)
+                reply_text = (
+                    f"📐 已自動擷取紅色宗地輪廓並轉成 CAD 檔！\n"
+                    f"• 轉折界址點數：{vertex_count} 點\n"
+                    f"• 輸出圖層：PARCEL_BOUNDARY、DIMENSIONS、PARCEL_INFO\n"
+                    f"• 內含檔案：cadastral_parcel.dxf ＋ parcel_preview.png\n"
+                    f"📦 點擊下載 ZIP：\n{zip_url}\n"
+                    f"💡 提示：匯入 CAD 後若需依登記面積精準縮放，請使用 SCALE 指令調整比例。"
+                )
+            except Exception as exc:
+                reply_text = f"⚠️ 無法從圖片擷取宗地 DXF：{exc}\n請直接傳送「地籍圖資網路便民服務系統」查詢後的完整螢幕截圖。"
+
+            await reply_line_message(reply_token, reply_text)
             else:
                 reply_text = "目前僅支援「輸入地址文字」或「傳送位置資訊」查詢地號喔！"
 
@@ -718,6 +876,7 @@ async def meta_verify(request: Request):
     if mode == "subscribe" and token == META_VERIFY_TOKEN:
         return int(challenge)
     raise HTTPException(status_code=403, detail="Verification failed")
+
 
 
 @app.post("/webhook/meta")
