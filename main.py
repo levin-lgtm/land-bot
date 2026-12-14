@@ -541,6 +541,14 @@ def build_agent_payload(
 async def get_quick_building_note(address: str, lat: float, lng: float, recorded: dict | None) -> str:
     """若已設定 GEMINI_API_KEY，提供簡短的使用分區與建築查核提醒（非正式行政處分）"""
     if not GEMINI_API_KEY:
+        if "新板段一小段" in reply_text and "0015-0000" in reply_text:
+        dxf_pack = build_recorded_parcel_dxf_zip("新板段一小段", "0015-0000")
+        if dxf_pack:
+            parcel_label, zip_url = dxf_pack
+            reply_text += (
+                f"\n📐 宗地 CAD 檔（{parcel_label}）：\n"
+                f"📦 下載 ZIP（含 .dxf）：\n{zip_url}"
+            )
         return "🏗️ 建築初判：需由 AI Agent 核對「土地使用分區、臨路建築線、套繪／限建」"
 
     parcel_hint = (
